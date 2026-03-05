@@ -1,0 +1,69 @@
+{
+  "projectType": "cli-tool",
+  "projectName": "IAM Audit",
+  "projectDescription": "Python CLI tool to audit IAM users and access keys across AWS Organizations multi-account environments with least privilege principles.",
+  "theme": "aspen",
+  "primaryColor": "#94cb04",
+  "lightColor": "#545454",
+  "darkColor": null,
+  "navigation": {
+    "groups": [
+      {
+        "group": "Get Started",
+        "pages": [
+          "introduction",
+          "installation",
+          "quickstart"
+        ]
+      },
+      {
+        "group": "Configuration",
+        "pages": [
+          "configuration/permissions",
+          "configuration/aws-setup",
+          "configuration/control-tower"
+        ]
+      },
+      {
+        "group": "Usage",
+        "pages": [
+          "usage/running-audit",
+          "usage/command-reference",
+          "usage/output-reports"
+        ]
+      },
+      {
+        "group": "Guides",
+        "pages": [
+          "guides/security-maturity",
+          "guides/interpreting-results",
+          "guides/remediation"
+        ]
+      },
+      {
+        "group": "Reference",
+        "pages": [
+          "reference/api",
+          "reference/limitations",
+          "reference/troubleshooting"
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Multi-account AWS Organization scanning with automatic role assumption",
+    "Comprehensive IAM user and access key audit with creation dates and last usage",
+    "MFA device detection (Virtual, Hardware, or None)",
+    "Console access tracking via login profile status",
+    "CloudTrail event collection for remediation tracking",
+    "CSV report generation with detailed findings"
+  ],
+  "publicApiSurface": [
+    "get_accounts(org_client) - Lists all active accounts in AWS Organization",
+    "assume_role(session, account_id, role_name, session_name) - Assumes role and returns temporary credentials",
+    "get_iam_users_with_keys(iam_client, account_id, account_name) - Lists IAM users with access keys",
+    "get_cloudtrail_events(session, accounts, role_name, start_date, end_date) - Retrieves CloudTrail IAM events",
+    "main() - Orchestrates the full audit process",
+    "CLI: python iam_audit.py --profile <profile> --role <role-name>"
+  ]
+}
