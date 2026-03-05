@@ -1,0 +1,192 @@
+---
+title: 'Installation'
+description: 'Set up IAM Audit and configure AWS credentials'
+---
+
+## Prerequisites
+
+Before installing IAM Audit, ensure you have:
+
+<CardGroup cols={2}>
+  <Card title="Python 3.9+" icon="python">
+    Modern Python installation required
+  </Card>
+  
+  <Card title="AWS Organization Access" icon="building">
+    Credentials for the management account
+  </Card>
+  
+  <Card title="Audit Role" icon="key">
+    Read-only IAM role deployed in child accounts
+  </Card>
+  
+  <Card title="AWS CLI Configured" icon="terminal">
+    Named profile for management account
+  </Card>
+</CardGroup>
+
+<Note>
+If you're using AWS Control Tower, the `AWSControlTowerExecution` role already exists in all accounts and can be used immediately.
+</Note>
+
+## Installation Steps
+
+<Steps>
+  <Step title="Clone or Download the Repository">
+    Get the IAM Audit source code:
+    
+    ```bash
+    git clone https://github.com/your-org/iam-audit.git
+    cd iam-audit
+    ```
+    
+    Or download `iam_audit.py` directly if distributing internally.
+  </Step>
+  
+  <Step title="Install Python Dependencies">
+    Install the AWS SDK for Python:
+    
+    ```bash
+    pip install boto3
+    ```
+    
+    Or use the requirements file:
+    
+    ```bash
+    pip install -r requirements.txt
+    ```
+    
+    This installs `boto3>=1.26.0`, which is the only dependency.
+  </Step>
+  
+  <Step title="Verify Python Installation">
+    Confirm Python 3.9+ is available:
+    
+    ```bash
+    python --version
+    # Should output: Python 3.9.x or higher
+    ```
+  </Step>
+</Steps>
+
+## AWS Credentials Setup
+
+<Steps>
+  <Step title="Configure AWS CLI Profile">
+    Create a named profile for your AWS Organization management account:
+    
+    ```bash
+    aws configure --profile mgmt-profile
+    ```
+    
+    Enter your management account credentials when prompted.
+  </Step>
+  
+  <Step title="Test Organizations Access">
+    Verify you can list accounts:
+    
+    ```bash
+    aws organizations list-accounts --profile mgmt-profile
+    ```
+    
+    You should see a JSON response with all accounts in your organization.
+  </Step>
+</Steps>
+
+## Permission Requirements
+
+### Management Account Role
+
+Your management account credentials need:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": "organizations:ListAccounts",
+      "Resource": "*"
+    },
+    {
+      "Effect": "Allow",
+      "Action": "sts:AssumeRole",
+      "Resource": "arn:aws:iam::*:role/YOUR-AUDIT-ROLE-NAME"
+    }
+  ]
+}
+```
+
+Replace `YOUR-AUDIT-ROLE-NAME` with the role name you'll use in child accounts (e.g., `AWSControlTowerExecution` or `IAMAuditRole`).
+
+### Child Account Role
+
+The audit role in each child account needs these read-only permissions:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": [
+        "iam:ListUsers",
+        "iam:ListAccessKeys",
+        "iam:GetAccessKeyLastUsed",
+        "iam:ListMFADevices",
+        "iam:GetLoginProfile",
+        "cloudtrail:LookupEvents"
+      ],
+      "Resource": "*"
+    }
+  ]
+}
+```
+
+<Warning>
+The role must have a trust relationship allowing the management account to assume it:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Principal": {
+        "AWS": "arn:aws:iam::MANAGEMENT-ACCOUNT-ID:root"
+      },
+      "Action": "sts:AssumeRole"
+    }
+  ]
+}
+```
+</Warning>
+
+## Verify Installation
+
+Test that IAM Audit is ready to run:
+
+```bash
+python iam_audit.py --help
+```
+
+You should see:
+
+```
+usage: iam_audit.py [-h] --profile PROFILE --role ROLE
+
+IAM Security Audit Tool
+
+optional arguments:
+  -h, --help         show this help message and exit
+  --profile PROFILE  AWS CLI profile name
+  --role ROLE        Role name to assume in each account
+```
+
+If you see this output, installation is complete.
+
+## Next Steps
+
+<Card title="Quick Start" icon="rocket" href="/quickstart">
+  Run your first organization-wide IAM audit in 5 minutes
+</Card>

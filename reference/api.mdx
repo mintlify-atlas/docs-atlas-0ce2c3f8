@@ -1,0 +1,424 @@
+---
+title: 'Python API Reference'
+description: 'Complete Python API documentation for iam-audit functions and methods'
+icon: 'code'
+---
+
+## Overview
+
+The `iam_audit.py` module provides a programmatic interface for auditing IAM users and access keys across AWS Organizations. All functions are designed to work with boto3 clients and temporary credentials obtained through `sts:AssumeRole`.
+
+---
+
+## Core Functions
+
+### get_accounts()
+
+Retrieves all active accounts from an AWS Organization.
+
+<ParamField path="org_client" type="boto3.client" required>
+  Boto3 Organizations client authenticated with the management account
+</ParamField>
+
+<ResponseField name="accounts" type="list[dict]">
+  List of account dictionaries containing:
+  <ResponseField name="id" type="str">
+    AWS account ID (12 digits)
+  </ResponseField>
+  <ResponseField name="name" type="str">
+    Account name as configured in AWS Organizations
+  </ResponseField>
+</ResponseField>
+
+**Function Signature:**
+```python
+def get_accounts(org_client) -> list[dict]
+```
+
+**Example Usage:**
+```python
+import boto3
+
+session = boto3.Session(profile_name='management-account')
+org_client = session.client('organizations')
+
+accounts = get_accounts(org_client)
+for account in accounts:
+    print(f"Account: {account['name']} ({account['id']})")
+```
+
+**Implementation Details:**
+- Uses pagination to handle organizations with many accounts
+- Filters to only return accounts with `Status == 'ACTIVE'`
+- Located at: iam_audit.py:8-19
+
+---
+
+### assume_role()
+
+Asumes a role in a target AWS account and returns temporary credentials.
+
+<ParamField path="session" type="boto3.Session" required>
+  Boto3 session with credentials for the source account
+</ParamField>
+
+<ParamField path="account_id" type="str" required>
+  Target AWS account ID where the role will be assumed
+</ParamField>
+
+<ParamField path="role_name" type="str" required>
+  Name of the IAM role to assume (e.g., 'AWSControlTowerExecution', 'IAMAuditRole')
+</ParamField>
+
+<ParamField path="session_name" type="str" required>
+  Session name for CloudTrail auditing (e.g., 'SecurityAudit', 'CloudTrailAudit')
+</ParamField>
+
+<ResponseField name="credentials" type="dict">
+  AWS temporary credentials dictionary containing:
+  <ResponseField name="AccessKeyId" type="str">
+    Temporary access key ID
+  </ResponseField>
+  <ResponseField name="SecretAccessKey" type="str">
+    Temporary secret access key
+  </ResponseField>
+  <ResponseField name="SessionToken" type="str">
+    Temporary session token
+  </ResponseField>
+</ResponseField>
+
+**Function Signature:**
+```python
+def assume_role(session, account_id, role_name, session_name) -> dict
+```
+
+**Example Usage:**
+```python
+session = boto3.Session(profile_name='management-account')
+credentials = assume_role(
+    session=session,
+    account_id='123456789012',
+    role_name='IAMAuditRole',
+    session_name='SecurityAudit'
+)
+
+iam_client = boto3.client(
+    'iam',
+    aws_access_key_id=credentials['AccessKeyId'],
+    aws_secret_access_key=credentials['SecretAccessKey'],
+    aws_session_token=credentials['SessionToken']
+)
+```
+
+**Implementation Details:**
+- Uses STS `assume_role` API
+- Constructs ARN: `arn:aws:iam::{account_id}:role/{role_name}`
+- Credentials are temporary and expire automatically
+- Located at: iam_audit.py:21-28
+
+---
+
+### get_iam_users_with_keys()
+
+Lists all IAM users with access keys in a target account, including security metadata.
+
+<ParamField path="iam_client" type="boto3.client" required>
+  Boto3 IAM client authenticated with the target account (via assumed role)
+</ParamField>
+
+<ParamField path="account_id" type="str" required>
+  AWS account ID being audited
+</ParamField>
+
+<ParamField path="account_name" type="str" required>
+  Human-readable account name for reporting
+</ParamField>
+
+<ResponseField name="findings" type="list[dict]">
+  List of finding dictionaries, one per access key found:
+  <ResponseField name="account_id" type="str">
+    AWS account ID
+  </ResponseField>
+  <ResponseField name="account_name" type="str">
+    Account name
+  </ResponseField>
+  <ResponseField name="username" type="str">
+    IAM user name
+  </ResponseField>
+  <ResponseField name="password_status" type="str">
+    'Configurada' or 'No configurada' (console access enabled/disabled)
+  </ResponseField>
+  <ResponseField name="password_last_used" type="str">
+    Timestamp of last console login, or 'Nunca'
+  </ResponseField>
+  <ResponseField name="access_key_id" type="str">
+    Access key ID (e.g., AKIAIOSFODNN7EXAMPLE)
+  </ResponseField>
+  <ResponseField name="status" type="str">
+    'Active' or 'Inactive'
+  </ResponseField>
+  <ResponseField name="created_date" type="str">
+    ISO timestamp when the access key was created
+  </ResponseField>
+  <ResponseField name="last_used_date" type="str">
+    ISO timestamp of last usage, or 'Nunca utilizada'
+  </ResponseField>
+  <ResponseField name="service_name" type="str">
+    Last AWS service used with this key, or 'N/A'
+  </ResponseField>
+  <ResponseField name="mfa_status" type="str">
+    'Virtual', 'Hardware', or 'None'
+  </ResponseField>
+</ResponseField>
+
+**Function Signature:**
+```python
+def get_iam_users_with_keys(iam_client, account_id, account_name) -> list[dict]
+```
+
+**Example Usage:**
+```python
+findings = get_iam_users_with_keys(
+    iam_client=iam_client,
+    account_id='123456789012',
+    account_name='Production'
+)
+
+for finding in findings:
+    print(f"User: {finding['username']}")
+    print(f"  Key: {finding['access_key_id']}")
+    print(f"  Status: {finding['status']}")
+    print(f"  MFA: {finding['mfa_status']}")
+```
+
+**Implementation Details:**
+- Uses pagination for accounts with many IAM users
+- Queries multiple IAM APIs per user:
+  - `list_access_keys` - Get all access keys
+  - `list_mfa_devices` - Check MFA status
+  - `get_login_profile` - Check console access
+  - `get_access_key_last_used` - Get usage metadata
+- Handles `NoSuchEntityException` for users without console access
+- Returns one finding per access key (users can have multiple keys)
+- Located at: iam_audit.py:30-83
+
+<Note>
+This function calls the IAM API multiple times per user. In accounts with hundreds of users, expect longer execution times due to API rate limits.
+</Note>
+
+---
+
+### get_cloudtrail_events()
+
+Retrieves IAM-related CloudTrail events across multiple accounts for remediation tracking.
+
+<ParamField path="session" type="boto3.Session" required>
+  Boto3 session with credentials for the management account
+</ParamField>
+
+<ParamField path="accounts" type="list[dict]" required>
+  List of account dictionaries (output from `get_accounts()`)
+</ParamField>
+
+<ParamField path="role_name" type="str" required>
+  Name of the IAM role to assume in each account
+</ParamField>
+
+<ParamField path="start_date" type="datetime" required>
+  Start of the time range for CloudTrail lookup
+</ParamField>
+
+<ParamField path="end_date" type="datetime" required>
+  End of the time range for CloudTrail lookup
+</ParamField>
+
+<ResponseField name="events" type="list[dict]">
+  List of CloudTrail event dictionaries:
+  <ResponseField name="eventName" type="str">
+    IAM event name (e.g., 'DeleteAccessKey', 'CreateUser')
+  </ResponseField>
+  <ResponseField name="eventTime" type="str">
+    ISO timestamp when the event occurred
+  </ResponseField>
+  <ResponseField name="username" type="str">
+    IAM user who triggered the event, or 'N/A'
+  </ResponseField>
+  <ResponseField name="account_id" type="str">
+    AWS account ID where the event occurred
+  </ResponseField>
+  <ResponseField name="account_name" type="str">
+    Account name
+  </ResponseField>
+  <ResponseField name="resources" type="list[str]">
+    List of affected resource names
+  </ResponseField>
+</ResponseField>
+
+**Function Signature:**
+```python
+def get_cloudtrail_events(session, accounts, role_name, start_date, end_date) -> list[dict]
+```
+
+**Example Usage:**
+```python
+from datetime import datetime, timedelta
+
+start_date = datetime.now() - timedelta(days=30)
+end_date = datetime.now()
+
+events = get_cloudtrail_events(
+    session=session,
+    accounts=accounts,
+    role_name='IAMAuditRole',
+    start_date=start_date,
+    end_date=end_date
+)
+
+for event in events:
+    print(f"{event['eventTime']} - {event['eventName']}")
+    print(f"  User: {event['username']}")
+    print(f"  Account: {event['account_name']}")
+```
+
+**Monitored Events:**
+The function tracks these IAM events:
+- `DeleteUser`
+- `DeleteAccessKey`
+- `DeleteLoginProfile`
+- `CreateAccessKey`
+- `CreateUser`
+
+**Implementation Details:**
+- Uses CloudTrail `lookup_events` API with pagination
+- **Region locked to `us-east-1`** (see Limitations)
+- Assumes role in each account to query CloudTrail
+- Errors in individual accounts are caught and logged, but don't stop execution
+- Located at: iam_audit.py:85-120
+
+<Warning>
+CloudTrail events are queried from `us-east-1` only. IAM is a global service, but CloudTrail events are regional. All IAM API calls generate events in `us-east-1` by default.
+</Warning>
+
+---
+
+### main()
+
+Orchestrates the complete audit workflow across all accounts.
+
+**Function Signature:**
+```python
+def main() -> tuple[list[dict], list[dict]]
+```
+
+<ResponseField name="return" type="tuple">
+  <ResponseField name="findings" type="list[dict]">
+    All IAM findings from `get_iam_users_with_keys()` across all accounts
+  </ResponseField>
+  <ResponseField name="cloudtrail_events" type="list[dict]">
+    All CloudTrail events from `get_cloudtrail_events()` across all accounts
+  </ResponseField>
+</ResponseField>
+
+**Workflow:**
+1. Parses CLI arguments (`--profile`, `--role`)
+2. Initializes boto3 session with specified profile
+3. Retrieves all active accounts from AWS Organizations
+4. Fetches CloudTrail events for all accounts
+5. Iterates through each account:
+   - Assumes the audit role
+   - Queries IAM users and access keys
+   - Aggregates findings
+6. Returns consolidated findings and events
+
+**Example Usage:**
+```python
+if __name__ == "__main__":
+    findings, cloudtrail_events = main()
+    
+    # Process findings
+    for finding in findings:
+        if finding['mfa_status'] == 'None':
+            print(f"⚠️  User without MFA: {finding['username']}")
+```
+
+**Implementation Details:**
+- Uses hardcoded date range: `start_date = datetime(2026, 2, 18)`
+- Continues on errors (failed accounts are logged but don't stop the audit)
+- Located at: iam_audit.py:128-167
+
+<Note>
+When run as a script, `main()` also generates two CSV reports:
+- `iam_audit_report_YYYYMMDD_HHMMSS.csv` - IAM findings
+- `cloudtrail_events_YYYYMMDD_HHMMSS.csv` - CloudTrail events
+</Note>
+
+---
+
+## CLI Arguments
+
+When running `iam_audit.py` as a script:
+
+<ParamField path="--profile" type="str" required>
+  AWS CLI profile name for the management account
+</ParamField>
+
+<ParamField path="--role" type="str" required>
+  IAM role name to assume in each child account (e.g., 'AWSControlTowerExecution')
+</ParamField>
+
+**Example:**
+```bash
+python iam_audit.py --profile mgmt-profile --role IAMAuditRole
+```
+
+---
+
+## CSV Output Format
+
+### IAM Audit Report
+
+**Filename:** `iam_audit_report_YYYYMMDD_HHMMSS.csv`
+
+**Fields:**
+- `account_id` - AWS account ID
+- `account_name` - Account name
+- `username` - IAM user name
+- `password_status` - Console access status
+- `password_last_used` - Last console login
+- `access_key_id` - Access key ID
+- `status` - Active/Inactive
+- `created_date` - Key creation date
+- `last_used_date` - Last key usage
+- `service_name` - Last service used
+- `mfa_status` - MFA status (Virtual/Hardware/None)
+
+### CloudTrail Events Report
+
+**Filename:** `cloudtrail_events_YYYYMMDD_HHMMSS.csv`
+
+**Fields:**
+- `eventTime` - Event timestamp
+- `eventName` - IAM event name
+- `username` - User who triggered the event
+- `account_id` - Account ID
+- `account_name` - Account name
+- `resources` - Comma-separated list of affected resources
+
+---
+
+## Error Handling
+
+All functions implement error handling:
+
+- **Account access errors**: Logged to console, execution continues with remaining accounts
+- **Missing login profile**: Caught via `NoSuchEntityException`, sets `password_status = 'No configurada'`
+- **CloudTrail errors**: Logged per-account, doesn't stop the audit
+
+```python
+try:
+    credentials = assume_role(session, account['id'], role_name, 'SecurityAudit')
+    # ... audit code ...
+except Exception as e:
+    print(f"Error en cuenta {account['name']}: {e}")
+    # Continues with next account
+```

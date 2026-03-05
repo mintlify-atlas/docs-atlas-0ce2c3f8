@@ -1,0 +1,273 @@
+---
+title: Command Reference
+description: Complete CLI reference for the IAM Audit tool
+---
+
+## Synopsis
+
+```bash
+python iam_audit.py --profile <profile> --role <role-name>
+```
+
+## Required Arguments
+
+Both arguments are mandatory. The tool will exit with an error if either is missing.
+
+<ParamField path="--profile" type="string" required>
+  AWS CLI profile name configured in `~/.aws/credentials` or `~/.aws/config`
+  
+  This profile must have access to the **management account** of your AWS Organization with permissions to:
+  - `organizations:ListAccounts`
+  - `sts:AssumeRole` into member accounts
+  
+  **Example:**
+  ```bash
+  python iam_audit.py --profile mgmt-prod --role IAMAuditRole
+  ```
+  
+  <Note>
+    The profile name must exactly match a configured AWS CLI profile. Use `aws configure list-profiles` to see available profiles.
+  </Note>
+</ParamField>
+
+<ParamField path="--role" type="string" required>
+  Name of the IAM role to assume in each member account
+  
+  This role must:
+  - Exist in **all member accounts** you want to audit
+  - Have a trust policy allowing the management account to assume it
+  - Have IAM and CloudTrail read permissions
+  
+  **Example:**
+  ```bash
+  python iam_audit.py --profile security-audit --role AWSControlTowerExecution
+  ```
+  
+  <Warning>
+    Role names are case-sensitive. `IAMAuditRole` and `iamaauditrole` are different roles.
+  </Warning>
+</ParamField>
+
+## Usage Examples
+
+### Basic Audit
+
+<CodeGroup>
+```bash Control Tower
+python iam_audit.py --profile mgmt-profile --role AWSControlTowerExecution
+```
+
+```bash Custom Role
+python iam_audit.py --profile mgmt-profile --role IAMAuditRole
+```
+
+```bash OrganizationAccountAccessRole
+python iam_audit.py --profile org-master --role OrganizationAccountAccessRole
+```
+</CodeGroup>
+
+### Running from Different Directory
+
+```bash
+cd /path/to/iam-audit
+python iam_audit.py --profile mgmt-profile --role IAMAuditRole
+```
+
+### Using Python Virtual Environment
+
+```bash
+source venv/bin/activate
+python iam_audit.py --profile mgmt-profile --role IAMAuditRole
+```
+
+## Exit Codes
+
+The script does not implement custom exit codes. Standard Python behavior applies:
+
+| Exit Code | Meaning |
+|-----------|----------|
+| `0` | Success |
+| `1` | Unhandled exception |
+| `2` | Command-line argument error (missing required flags) |
+
+## Environment Variables
+
+The tool respects standard AWS SDK environment variables:
+
+<ResponseField name="AWS_PROFILE" type="string">
+  Default AWS profile to use if `--profile` is not specified
+  
+  <Warning>
+    The `--profile` flag is **required** by the argument parser. Setting `AWS_PROFILE` will not bypass this requirement.
+  </Warning>
+</ResponseField>
+
+<ResponseField name="AWS_DEFAULT_REGION" type="string">
+  Default AWS region for API calls
+  
+  <Note>
+    IAM is a global service. CloudTrail queries are performed in **us-east-1** regardless of this setting (hardcoded at `iam_audit.py:96`).
+  </Note>
+</ResponseField>
+
+<ResponseField name="AWS_ACCESS_KEY_ID" type="string">
+  AWS access key ID (not recommended; use profiles instead)
+</ResponseField>
+
+<ResponseField name="AWS_SECRET_ACCESS_KEY" type="string">
+  AWS secret access key (not recommended; use profiles instead)
+</ResponseField>
+
+## Output Files
+
+The tool generates two CSV files in the **current working directory**:
+
+| File Pattern | Description |
+|--------------|-------------|
+| `iam_audit_report_YYYYMMDD_HHMMSS.csv` | IAM users, access keys, MFA status, and console access |
+| `cloudtrail_events_YYYYMMDD_HHMMSS.csv` | CloudTrail events for IAM user and key lifecycle tracking |
+
+**Timestamp Format:** `YYYYMMDD_HHMMSS` (e.g., `20260305_143022`)
+
+<Info>
+  Files are created in the directory where you run the command, not where the script is located.
+</Info>
+
+## Standard Output
+
+The tool prints progress and summary information to stdout:
+
+```
+Auditando cuenta: Production (123456789012)
+Auditando cuenta: Staging (234567890123)
+  Consultando CloudTrail en cuenta: Production (123456789012)
+  Consultando CloudTrail en cuenta: Staging (234567890123)
+
+Total de Access Keys encontradas: 47
+Reporte exportado: iam_audit_report_20260305_143022.csv
+
+2026-02-28 15:32:10 - CreateAccessKey - Usuario: admin@example.com - Cuenta: Production
+  Recursos afectados: ['AKIAIOSFODNN7EXAMPLE']
+2026-03-01 09:15:43 - DeleteUser - Usuario: contractor-temp - Cuenta: Staging
+  Recursos afectados: ['contractor-temp']
+
+Total de eventos CloudTrail encontrados: 12
+Reporte de eventos CloudTrail exportado: cloudtrail_events_20260305_143022.csv
+```
+
+## Standard Error
+
+Errors for specific accounts are printed to stdout (not stderr) and the audit continues:
+
+```
+Error en cuenta SandboxAccount: An error occurred (AccessDenied) when calling the AssumeRole operation
+Error en CloudTrail cuenta DevAccount: An error occurred (AccessDeniedException) when calling LookupEvents operation
+```
+
+<Warning>
+  The tool does **not** stop on individual account failures. It continues auditing remaining accounts.
+</Warning>
+
+## Required IAM Permissions
+
+### Management Account Profile
+
+The profile specified with `--profile` needs:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": "organizations:ListAccounts",
+      "Resource": "*"
+    },
+    {
+      "Effect": "Allow",
+      "Action": "sts:AssumeRole",
+      "Resource": "arn:aws:iam::*:role/YOUR-ROLE-NAME"
+    }
+  ]
+}
+```
+
+### Member Account Role
+
+The role specified with `--role` needs in **each member account**:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": [
+        "iam:ListUsers",
+        "iam:ListAccessKeys",
+        "iam:GetAccessKeyLastUsed",
+        "iam:ListMFADevices",
+        "iam:GetLoginProfile",
+        "cloudtrail:LookupEvents"
+      ],
+      "Resource": "*"
+    }
+  ]
+}
+```
+
+**Trust Policy:**
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Principal": {
+        "AWS": "arn:aws:iam::MANAGEMENT-ACCOUNT-ID:root"
+      },
+      "Action": "sts:AssumeRole"
+    }
+  ]
+}
+```
+
+## Session Names
+
+The tool uses two different session names when assuming roles:
+
+| Session Name | Used For | Source Line |
+|--------------|----------|--------------|
+| `SecurityAudit` | IAM data collection | `iam_audit.py:154` |
+| `CloudTrailAudit` | CloudTrail event queries | `iam_audit.py:93` |
+
+<Info>
+  Session names appear in CloudTrail logs, making it easy to identify audit activity.
+</Info>
+
+## Hardcoded Values
+
+Be aware of these hardcoded values in the current version:
+
+| Value | Location | Purpose |
+|-------|----------|----------|
+| `2026-02-18` | `iam_audit.py:137` | CloudTrail events start date |
+| `us-east-1` | `iam_audit.py:96` | CloudTrail query region |
+| `['DeleteUser', 'DeleteAccessKey', 'DeleteLoginProfile', 'CreateAccessKey', 'CreateUser']` | `iam_audit.py:88` | CloudTrail event names to query |
+
+<Warning>
+  The CloudTrail start date is hardcoded. To audit older events, you must modify the source code at line 137.
+</Warning>
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Running an Audit" icon="play" href="/usage/running-audit">
+    Step-by-step guide to executing an audit
+  </Card>
+  
+  <Card title="Understanding Reports" icon="chart-line" href="/usage/output-reports">
+    Learn how to analyze the generated CSV files
+  </Card>
+</CardGroup>

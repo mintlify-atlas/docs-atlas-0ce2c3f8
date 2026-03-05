@@ -1,0 +1,183 @@
+---
+title: AWS Security Maturity Model
+description: Understanding how IAM Audit helps advance your AWS Security Maturity Model journey
+---
+
+## Overview
+
+The [AWS Security Maturity Model v2 (SMM)](https://maturitymodel.security.aws.dev/en/model/) provides a structured approach to improving cloud security posture through progressive implementation of security controls across five phases.
+
+**IAM Audit specifically addresses two critical controls** that form the foundation of identity security in AWS Organizations.
+
+---
+
+## Security Controls Addressed
+
+This tool helps organizations advance in two specific phases of the AWS Security Maturity Model:
+
+<CardGroup cols={2}>
+  <Card title="Phase 1 — Quick Wins" icon="bolt" href="#phase-1-multi-factor-authentication">
+    **Multi-Factor Authentication**: Identify users without MFA protection
+  </Card>
+  <Card title="Phase 2 — Foundational" icon="shield" href="#phase-2-temporary-credentials">
+    **Use Temporary Credentials**: Expose long-term access keys across your organization
+  </Card>
+</CardGroup>
+
+---
+
+## Phase 1: Multi-Factor Authentication
+
+### Control Objective
+
+Ensure all human users with console access have MFA enabled — a critical defense against credential compromise.
+
+### How IAM Audit Helps
+
+The audit report identifies users with:
+- Console access configured (`password_status: Configurada`)
+- Missing MFA protection (`mfa_status: None`)
+
+This combination represents **high-risk accounts** that should be prioritized for immediate remediation.
+
+<Warning>
+  Users with console access but no MFA are vulnerable to password-based attacks. This is the most common entry point for account compromise.
+</Warning>
+
+### Maturity Indicators
+
+| Maturity Level | Criteria |
+|---|---|
+| **Not Started** | No visibility into MFA coverage across accounts |
+| **In Progress** | Regular audits conducted, gaps identified |
+| **Complete** | 100% of console users have MFA enabled |
+| **Advanced** | Policy enforcement prevents console access without MFA |
+
+---
+
+## Phase 2: Temporary Credentials
+
+### Control Objective
+
+Eliminate long-term access keys in favor of temporary credentials issued through AWS STS, IAM roles, or identity providers.
+
+### How IAM Audit Helps
+
+The tool exposes:
+- All active access keys across your organization (`status: Active`)
+- Key age via `created_date` field
+- Key usage patterns through `last_used_date` and `service_name`
+
+<Tip>
+  Access keys created years ago and still active are common in multi-account environments. IAM Audit provides the visibility needed to find them.
+</Tip>
+
+### Maturity Indicators
+
+| Maturity Level | Criteria |
+|---|---|
+| **Not Started** | No inventory of long-term credentials |
+| **In Progress** | Access keys identified and cataloged |
+| **Complete** | Migration plan executed, keys older than 90 days eliminated |
+| **Advanced** | Temporary credentials used for all programmatic access |
+
+---
+
+## Mapping Audit Results to Maturity Phases
+
+### CSV Fields and Security Controls
+
+The IAM audit report fields directly map to SMM controls:
+
+```csv
+account_id,account_name,username,password_status,password_last_used,access_key_id,status,created_date,last_used_date,service_name,mfa_status
+```
+
+<Accordion title="Field Mapping to SMM Controls">
+  **Phase 1 — MFA Control:**
+  - `password_status`: Identifies console access
+  - `mfa_status`: Shows MFA device type or absence
+  - `password_last_used`: Indicates active console users
+
+  **Phase 2 — Temporary Credentials Control:**
+  - `access_key_id`: Lists all long-term credentials
+  - `created_date`: Enables age-based risk scoring
+  - `last_used_date`: Identifies unused keys for safe removal
+  - `service_name`: Shows which AWS services depend on the key
+</Accordion>
+
+---
+
+## Progressing Through Maturity Levels
+
+<Steps>
+  <Step title="Baseline Assessment">
+    Run IAM Audit across all accounts to establish your current state:
+    ```bash
+    python iam_audit.py --profile mgmt-profile --role AWSControlTowerExecution
+    ```
+  </Step>
+  
+  <Step title="Quantify Gaps">
+    Analyze the CSV reports to measure:
+    - Percentage of console users without MFA
+    - Number of access keys older than 90 days
+    - Total long-term credentials in production accounts
+  </Step>
+  
+  <Step title="Prioritize Remediation">
+    Address high-risk findings first:
+    1. Console users without MFA in production accounts
+    2. Active access keys older than 1 year
+    3. Keys with recent usage (`last_used_date` within 30 days)
+  </Step>
+  
+  <Step title="Track Progress">
+    Re-run audits monthly and compare results. Use CloudTrail events to verify:
+    - `DeleteAccessKey` events for key removal
+    - MFA device assignments
+    - User lifecycle changes
+  </Step>
+  
+  <Step title="Enforce Policies">
+    Once remediation is complete, implement preventive controls:
+    - Service Control Policies (SCPs) to enforce MFA
+    - IAM policies preventing long-term key creation
+    - Automated alerts for new access keys
+  </Step>
+</Steps>
+
+---
+
+## Beyond the Tool: Full SMM Implementation
+
+While IAM Audit addresses **two foundational controls**, the complete AWS Security Maturity Model includes:
+
+- **Phase 1**: Patch Management, Security Notifications, Security Contacts
+- **Phase 2**: CloudTrail Logging, GuardDuty, Security Hub
+- **Phase 3**: Centralized Logging, Backup Strategy, Incident Response
+- **Phase 4**: Advanced Detection, Compliance Frameworks
+- **Phase 5**: Continuous Improvement, Security Operations Maturity
+
+<Note>
+  Identity and access management forms the foundation. Without solving MFA and temporary credentials, advancing to later phases becomes significantly harder.
+</Note>
+
+---
+
+## Additional Resources
+
+<CardGroup cols={2}>
+  <Card title="AWS Security Maturity Model" icon="book" href="https://maturitymodel.security.aws.dev/en/model/">
+    Official AWS SMM documentation with all controls
+  </Card>
+  <Card title="Interpreting Results" icon="chart-line" href="/guides/interpreting-results">
+    Learn how to analyze your audit findings
+  </Card>
+  <Card title="Remediation Guide" icon="wrench" href="/guides/remediation">
+    Step-by-step workflows to fix identified issues
+  </Card>
+  <Card title="IAM Best Practices" icon="shield-halved" href="https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html">
+    AWS official IAM security recommendations
+  </Card>
+</CardGroup>

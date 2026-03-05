@@ -1,80 +1,224 @@
 ---
-title: "Quickstart"
-description: "Start building awesome documentation in minutes"
+title: "Quick Start"
+description: "Run your first IAM audit in 5 minutes and generate security reports across your AWS Organization"
+icon: "rocket"
 ---
 
-## Get started in three steps
-
-Get your documentation site running locally and make your first customization.
-
-### Step 1: Set up your local environment
-
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
-
-### Step 2: Deploy your changes
-
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
-
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
-
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
-
-### Step 3: Go live
-
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
-
-## Next steps
-
-Now that you have your docs running, explore these key features:
-
-<CardGroup cols={2}>
-
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
-</CardGroup>
+Get your first audit running in minutes and start identifying forgotten credentials, missing MFA, and unused access keys across all AWS accounts in your Organization.
 
 <Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
+  This guide assumes you've already [installed](/installation) IAM Audit and configured the necessary AWS permissions.
 </Note>
+
+## Run Your First Audit
+
+<Steps>
+  <Step title="Verify Prerequisites">
+    Ensure you have:
+    - Python 3.9+ installed
+    - boto3 package installed (`pip install boto3`)
+    - AWS CLI configured with a profile that has access to your AWS Organization management account
+    - Audit role deployed to all member accounts (e.g., `AWSControlTowerExecution` or custom role)
+    
+    Test your AWS credentials:
+    ```bash
+    aws organizations list-accounts --profile your-mgmt-profile
+    ```
+  </Step>
+
+  <Step title="Run the Audit">
+    Execute the IAM audit script with your management account profile and the audit role name:
+
+    <Tabs>
+      <Tab title="Control Tower">
+        If you're using AWS Control Tower, use the pre-existing `AWSControlTowerExecution` role:
+        ```bash
+        python iam_audit.py --profile mgmt-profile --role AWSControlTowerExecution
+        ```
+      </Tab>
+      <Tab title="Custom Role">
+        If you've deployed a custom audit role:
+        ```bash
+        python iam_audit.py --profile mgmt-profile --role IAMAuditRole
+        ```
+      </Tab>
+    </Tabs>
+
+    **What happens during execution:**
+    1. Script lists all active accounts in your AWS Organization
+    2. Assumes the audit role in each member account
+    3. Collects IAM user data, access keys, MFA status, and login profiles
+    4. Queries CloudTrail for recent IAM events
+    5. Exports findings to two timestamped CSV files
+
+    <Accordion title="Example console output">
+    ```
+    Auditando cuenta: Production (123456789012)
+    Auditando cuenta: Development (234567890123)
+    Auditando cuenta: Staging (345678901234)
+      Consultando CloudTrail en cuenta: Production (123456789012)
+      Consultando CloudTrail en cuenta: Development (234567890123)
+      Consultando CloudTrail en cuenta: Staging (345678901234)
+
+    Total de Access Keys encontradas: 47
+    Reporte exportado: iam_audit_report_20260305_143022.csv
+
+    Total de eventos CloudTrail encontrados: 12
+    Reporte de eventos CloudTrail exportado: cloudtrail_events_20260305_143022.csv
+    ```
+    </Accordion>
+  </Step>
+
+  <Step title="Review the Reports">
+    Two CSV files are generated with timestamps:
+
+    **1. IAM Audit Report** (`iam_audit_report_YYYYMMDD_HHMMSS.csv`)
+    
+    Contains detailed findings for each IAM user and access key:
+
+    | Field | Description | Example |
+    |-------|-------------|---------|
+    | `account_id` | AWS account ID | 123456789012 |
+    | `account_name` | Account name from Organization | Production |
+    | `username` | IAM user name | john.doe |
+    | `password_status` | Console access configured | Configurada / No configurada |
+    | `password_last_used` | Last console login date | 2026-03-04 15:30:00 |
+    | `access_key_id` | Access key identifier | AKIAIOSFODNN7EXAMPLE |
+    | `status` | Key status | Active / Inactive |
+    | `created_date` | Key creation timestamp | 2018-06-15 10:20:30 |
+    | `last_used_date` | Last time key was used | 2026-03-05 08:45:00 |
+    | `service_name` | Last AWS service accessed | s3, ec2, sts, etc. |
+    | `mfa_status` | MFA device type | Virtual / Hardware / None |
+
+    **2. CloudTrail Events Report** (`cloudtrail_events_YYYYMMDD_HHMMSS.csv`)
+    
+    Tracks IAM-related events for remediation monitoring:
+
+    | Field | Description |
+    |-------|-------------|
+    | `eventTime` | When the event occurred |
+    | `eventName` | IAM action (CreateUser, DeleteAccessKey, etc.) |
+    | `username` | User who performed the action |
+    | `account_id` | Account where the event occurred |
+    | `account_name` | Human-readable account name |
+    | `resources` | Affected IAM resources |
+
+  </Step>
+
+  <Step title="Identify Security Issues">
+    Open the IAM audit report and look for these red flags:
+
+    <CardGroup cols={2}>
+      <Card title="Old Access Keys" icon="clock">
+        Keys created more than 90 days ago — potential security risk
+      </Card>
+      <Card title="Unused Keys" icon="ban">
+        Keys that have never been used or haven't been used in 6+ months
+      </Card>
+      <Card title="Missing MFA" icon="shield-xmark">
+        Users with console access but no MFA device configured
+      </Card>
+      <Card title="Shared Credentials" icon="users">
+        Multiple active keys for a single user account
+      </Card>
+    </CardGroup>
+
+    **Quick analysis in Excel or Numbers:**
+    1. Filter by `mfa_status = None` and `password_status = Configurada` → users with console access but no MFA
+    2. Sort by `created_date` ascending → find the oldest access keys
+    3. Filter by `last_used_date = Nunca utilizada` → unused credentials to disable
+    4. Group by `username` with multiple rows → users with multiple active keys
+
+  </Step>
+</Steps>
+
+## What's Next?
+
+<CardGroup cols={2}>
+  <Card title="Configure Permissions" icon="lock" href="/configuration/permissions">
+    Fine-tune IAM policies for least-privilege access
+  </Card>
+  <Card title="Interpret Results" icon="chart-line" href="/guides/interpreting-results">
+    Learn how to analyze findings and assess risk
+  </Card>
+  <Card title="Remediate Issues" icon="wrench" href="/guides/remediation">
+    Step-by-step guide to fix identified security gaps
+  </Card>
+  <Card title="Automate Audits" icon="robot" href="/guides/remediation#automation-opportunities">
+    Schedule recurring audits with AWS Lambda
+  </Card>
+</CardGroup>
+
+## Common Scenarios
+
+<AccordionGroup>
+  <Accordion title="Using AWS Control Tower">
+    Control Tower automatically deploys the `AWSControlTowerExecution` role to all enrolled accounts:
+
+    ```bash
+    python iam_audit.py --profile mgmt-profile --role AWSControlTowerExecution
+    ```
+
+    **Benefits:**
+    - Zero configuration — role exists by default
+    - Automatically deployed to new accounts
+    - Permissions already configured for auditing
+
+    See [Control Tower Integration](/configuration/control-tower) for details.
+  </Accordion>
+
+  <Accordion title="Custom Audit Role">
+    If you're not using Control Tower or need a dedicated least-privilege role:
+
+    ```bash
+    python iam_audit.py --profile my-org-mgmt --role CustomIAMAuditRole
+    ```
+
+    Deploy the role to all member accounts using CloudFormation StackSets. See [AWS Setup Guide](/configuration/aws-setup).
+  </Accordion>
+
+  <Accordion title="Audit Failed for Some Accounts">
+    If the audit role doesn't exist in certain accounts, you'll see errors like:
+
+    ```
+    Error en cuenta Development-Sandbox: An error occurred (AccessDenied) when calling the AssumeRole operation
+    ```
+
+    **This is expected behavior.** The script continues auditing other accounts and skips those where the role isn't available.
+
+    **To fix:**
+    1. Deploy the audit role to the missing accounts
+    2. Verify the trust relationship allows your management account to assume the role
+    3. Re-run the audit
+
+    See [Troubleshooting](/reference/troubleshooting#role-assumption-failures) for detailed diagnostics.
+  </Accordion>
+
+  <Accordion title="No Access Keys Found">
+    If the report shows zero access keys:
+
+    **Possible causes:**
+    1. ✅ Great job! Your organization may not have any IAM users with long-term credentials
+    2. The audit role doesn't have `iam:ListAccessKeys` permission
+    3. The role trust policy doesn't allow your management account to assume it
+
+    **Verify permissions:**
+    ```bash
+    aws iam get-role-policy --role-name IAMAuditRole --policy-name AuditPolicy --profile your-member-account-profile
+    ```
+
+    See [Permissions Setup](/configuration/permissions) to review required IAM actions.
+  </Accordion>
+</AccordionGroup>
+
+## Troubleshooting
+
+<Warning>
+  **Permission denied errors?** Ensure your management account profile has `organizations:ListAccounts` and `sts:AssumeRole` permissions. See [IAM Permissions Setup](/configuration/permissions).
+</Warning>
+
+<Tip>
+  Run the audit monthly or after onboarding new team members to track credential hygiene over time. Use the CloudTrail events report to verify that old keys are being rotated or deleted.
+</Tip>
+
+For comprehensive troubleshooting, see the [Troubleshooting Guide](/reference/troubleshooting).

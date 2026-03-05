@@ -1,0 +1,342 @@
+---
+title: Interpreting Audit Results
+description: Learn how to analyze IAM audit findings and identify security risks across your AWS Organization
+---
+
+## Overview
+
+IAM Audit generates two CSV reports that provide a comprehensive view of identity security posture across all accounts in your AWS Organization. This guide explains how to interpret the data and identify actionable security risks.
+
+---
+
+## Report Files Generated
+
+Every audit run produces timestamped CSV files:
+
+<CardGroup cols={2}>
+  <Card title="IAM Audit Report" icon="users">
+    `iam_audit_report_YYYYMMDD_HHMMSS.csv`
+    
+    Complete inventory of IAM users, access keys, MFA status, and console access across all accounts.
+  </Card>
+  <Card title="CloudTrail Events" icon="clock-rotate-left">
+    `cloudtrail_events_YYYYMMDD_HHMMSS.csv`
+    
+    IAM-related events for tracking remediation progress over time (user/key deletions, creations).
+  </Card>
+</CardGroup>
+
+---
+
+## Understanding the IAM Audit Report
+
+### CSV Structure
+
+The main audit report contains 11 fields per user:
+
+```csv
+account_id,account_name,username,password_status,password_last_used,access_key_id,status,created_date,last_used_date,service_name,mfa_status
+123456789012,Production,john.doe,Configurada,2026-03-01 14:23:45,AKIAIOSFODNN7EXAMPLE,Active,2023-01-15 09:30:00,2026-02-28 18:45:12,s3,Virtual
+```
+
+### Field Definitions
+
+| Field | Description | Security Relevance |
+|---|---|---|
+| `account_id` | AWS account ID | Identifies where the risk exists |
+| `account_name` | Account name from Organization | Human-readable context |
+| `username` | IAM user name | Who owns the credential |
+| `password_status` | `Configurada` or `No configurada` | Console access enabled |
+| `password_last_used` | Timestamp or `Nunca` | Console activity indicator |
+| `access_key_id` | Access key identifier | Specific long-term credential |
+| `status` | `Active` or `Inactive` | Key can be used right now |
+| `created_date` | Key creation timestamp | Age of the credential |
+| `last_used_date` | Most recent usage or `Nunca utilizada` | Activity indicator |
+| `service_name` | AWS service last accessed | Blast radius of compromise |
+| `mfa_status` | `Virtual`, `Hardware`, or `None` | Second factor protection |
+
+---
+
+## Risk Scoring Framework
+
+### High-Risk Indicators
+
+<Warning>
+  **Immediate Action Required**: These findings represent critical security gaps.
+</Warning>
+
+<Accordion title="Console Access Without MFA">
+  **Criteria:**
+  - `password_status: Configurada`
+  - `mfa_status: None`
+  - `password_last_used` is recent (within 30 days)
+
+  **Risk:** Account takeover via password compromise. Single-factor authentication is insufficient for production environments.
+
+  **Example:**
+  ```csv
+  987654321098,Production,admin-user,Configurada,2026-03-04 10:15:33,AKIAI...,Active,2025-12-01 08:00:00,2026-03-03 16:20:10,iam,None
+  ```
+
+  **Priority:** Critical — remediate within 24 hours.
+</Accordion>
+
+<Accordion title="Access Keys Older Than 1 Year">
+  **Criteria:**
+  - `created_date` is more than 365 days ago
+  - `status: Active`
+  - Key appears in active use (`last_used_date` is recent)
+
+  **Risk:** Long-term credentials violate AWS best practices. Older keys have higher probability of being exposed, logged, or embedded in legacy systems.
+
+  **Example:**
+  ```csv
+  123456789012,Legacy-App,service-account,No configurada,Nunca,AKIAJ...,Active,2018-06-22 11:30:00,2026-03-02 14:50:00,dynamodb,None
+  ```
+
+  **Priority:** High — migrate to IAM roles or temporary credentials within 30 days.
+</Accordion>
+
+<Accordion title="Active Keys That Were Never Used">
+  **Criteria:**
+  - `status: Active`
+  - `last_used_date: Nunca utilizada`
+  - Key exists for more than 7 days
+
+  **Risk:** Forgotten or abandoned credentials. These keys may have been created for testing, lost in documentation, or never deactivated after a migration.
+
+  **Example:**
+  ```csv
+  555666777888,Development,test-user,No configurada,Nunca,AKIAZ...,Active,2025-11-10 09:00:00,Nunca utilizada,N/A,None
+  ```
+
+  **Priority:** Medium — safe to delete immediately after brief verification.
+</Accordion>
+
+### Medium-Risk Indicators
+
+<Note>
+  **Scheduled Remediation**: Address these findings in your next security sprint.
+</Note>
+
+- **Keys 90+ days old with recent usage**: Still active, but aging credentials
+- **Console users with MFA but old passwords**: Enforce password rotation policies
+- **Inactive keys that haven't been deleted**: Clean up unnecessary resources
+- **Service accounts with console access**: Service identities shouldn't have passwords
+
+### Low-Risk Indicators
+
+<Tip>
+  **Best Practices**: Already aligned with AWS recommendations, but continue monitoring.
+</Tip>
+
+- Keys less than 30 days old with active usage
+- Console users with MFA enabled (Virtual or Hardware)
+- Inactive keys scheduled for deletion
+- Service accounts without console access and with temporary credential usage
+
+---
+
+## Pattern Analysis Across Accounts
+
+### Identifying Systemic Issues
+
+Look for patterns that indicate organizational problems rather than individual mistakes:
+
+#### Anti-Pattern: Uniform Key Ages
+
+```csv
+account_id,account_name,username,access_key_id,created_date
+111111111111,Account-A,deploy-user,AKIAI...,2023-01-15 10:00:00
+222222222222,Account-B,deploy-user,AKIAJ...,2023-01-15 10:05:00
+333333333333,Account-C,deploy-user,AKIAK...,2023-01-15 10:10:00
+```
+
+**Diagnosis:** Same username with keys created on the same date across multiple accounts suggests a multi-account deployment pattern using long-term credentials.
+
+**Solution:** Migrate to cross-account IAM roles or AWS Systems Manager Session Manager.
+
+#### Anti-Pattern: Shared Service Accounts
+
+```csv
+account_id,account_name,username,access_key_id,mfa_status,last_used_date,service_name
+444444444444,Production,shared-dev,AKIAL...,None,2026-03-05 08:30:00,ec2
+444444444444,Production,shared-dev,AKIAM...,None,2026-03-05 09:15:00,s3
+```
+
+**Diagnosis:** Multiple active keys for one user, both recently used with different services. Indicates credential sharing among team members.
+
+**Solution:** Create individual IAM users or federate with your identity provider.
+
+#### Anti-Pattern: Zombie Accounts
+
+```csv
+account_id,account_name,username,password_status,password_last_used,last_used_date
+555555555555,Legacy,john.smith,Configurada,2024-06-15 11:20:00,Nunca utilizada
+```
+
+**Diagnosis:** Console access configured but not used in 9+ months. Access key never used. User likely left the organization.
+
+**Solution:** Delete the IAM user entirely after verifying with HR/IT.
+
+---
+
+## Understanding CloudTrail Events
+
+### Event Types Tracked
+
+The CloudTrail report captures five IAM lifecycle events:
+
+<CardGroup cols={2}>
+  <Card title="User Lifecycle" icon="user">
+    - `CreateUser`
+    - `DeleteUser`
+  </Card>
+  <Card title="Access Key Lifecycle" icon="key">
+    - `CreateAccessKey`
+    - `DeleteAccessKey`
+  </Card>
+  <Card title="Console Access" icon="browser">
+    - `DeleteLoginProfile`
+  </Card>
+</CardGroup>
+
+### Tracking Remediation Progress
+
+Use CloudTrail events to measure security improvements over time:
+
+```csv
+eventTime,eventName,username,account_id,account_name,resources
+2026-03-01 10:30:00,DeleteAccessKey,admin-user,123456789012,Production,AKIAIOSFODNN7EXAMPLE
+2026-03-01 10:31:00,DeleteLoginProfile,security-team,123456789012,Production,old-contractor
+2026-03-02 14:20:00,DeleteUser,security-team,123456789012,Production,old-contractor
+```
+
+**Analysis:** Proper user offboarding sequence — access key deleted first, console access removed, then user deleted.
+
+---
+
+## Example Analysis Workflows
+
+### Workflow 1: Production Account Audit
+
+<Steps>
+  <Step title="Filter Production Accounts">
+    ```bash
+    grep "Production" iam_audit_report_*.csv > production_findings.csv
+    ```
+  </Step>
+  
+  <Step title="Identify Critical Risks">
+    Search for:
+    - Users with `password_status: Configurada` AND `mfa_status: None`
+    - Access keys where `created_date` is older than 1 year
+  </Step>
+  
+  <Step title="Group by User">
+    Some users may have multiple keys. Count total keys per username to identify power users.
+  </Step>
+  
+  <Step title="Cross-Reference CloudTrail">
+    Check if any remediation actions have already been taken but not yet reflected in the latest audit.
+  </Step>
+  
+  <Step title="Generate Remediation List">
+    Create a prioritized task list with account ID, username, and specific action required.
+  </Step>
+</Steps>
+
+### Workflow 2: Key Age Distribution
+
+<Steps>
+  <Step title="Extract Key Ages">
+    Calculate days since `created_date` for all active keys.
+  </Step>
+  
+  <Step title="Bucket by Age">
+    - 0-30 days (acceptable)
+    - 31-90 days (rotate soon)
+    - 91-365 days (overdue)
+    - 365+ days (critical)
+  </Step>
+  
+  <Step title="Identify Outliers">
+    Keys older than 2-3 years in production are major findings.
+  </Step>
+  
+  <Step title="Check Usage Patterns">
+    - Old + recently used = migration priority
+    - Old + never used = safe deletion candidate
+  </Step>
+</Steps>
+
+### Workflow 3: MFA Coverage Assessment
+
+<Steps>
+  <Step title="Count Total Console Users">
+    Filter for `password_status: Configurada`
+  </Step>
+  
+  <Step title="Count MFA-Enabled Users">
+    Filter for `mfa_status` that is NOT `None`
+  </Step>
+  
+  <Step title="Calculate Coverage Percentage">
+    MFA Coverage = (MFA Users / Total Console Users) × 100
+  </Step>
+  
+  <Step title="Segment by Account Type">
+    Production accounts should have 100% MFA coverage. Development accounts may have more flexibility.
+  </Step>
+  
+  <Step title="Track Monthly Trends">
+    Re-run audit monthly and measure coverage improvement.
+  </Step>
+</Steps>
+
+---
+
+## Red Flags Requiring Immediate Investigation
+
+<Warning>
+  If you find these patterns, investigate immediately for potential security incidents.
+</Warning>
+
+### Unexpected Active Keys
+
+- **Finding:** Access key created in the last 24 hours for a user you don't recognize
+- **Action:** Check CloudTrail for `CreateAccessKey` event source and investigate
+
+### Service Usage Anomalies
+
+- **Finding:** `service_name` shows access to services your organization doesn't use
+- **Action:** Review recent API calls in CloudTrail for that access key
+
+### MFA Removal
+
+- **Finding:** CloudTrail shows `DeactivateMFADevice` events you didn't authorize
+- **Action:** Potential account compromise — rotate credentials immediately
+
+### Multiple Keys Per User
+
+- **Finding:** User has 2 active access keys (AWS maximum)
+- **Action:** Verify with user why both are needed — may indicate shared credentials
+
+---
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Remediation Guide" icon="wrench" href="/guides/remediation">
+    Step-by-step workflows to fix identified issues
+  </Card>
+  <Card title="Security Maturity Model" icon="chart-line" href="/guides/security-maturity">
+    Understand how findings map to AWS SMM controls
+  </Card>
+  <Card title="Configuration" icon="gear" href="/configuration/permissions">
+    Set up permissions for cross-account auditing
+  </Card>
+  <Card title="CloudTrail Analysis" icon="magnifying-glass" href="https://docs.aws.amazon.com/awscloudtrail/latest/userguide/view-cloudtrail-events.html">
+    Deep dive into event analysis
+  </Card>
+</CardGroup>

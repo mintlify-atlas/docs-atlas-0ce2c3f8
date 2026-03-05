@@ -1,97 +1,154 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
+title: "IAM Audit"
+description: "Audit IAM users and access keys across AWS Organizations — find forgotten credentials, enforce MFA, and track remediation with CloudTrail"
 ---
 
-## Setting up
+<div style={{
+  background: 'linear-gradient(135deg, #ffffff 0%, #f5f5f5 100%)',
+  borderRadius: '8px',
+  padding: '48px 32px',
+  marginBottom: '32px',
+  border: '1px solid #e0e0e0'
+}}>
+  <h1 style={{
+    fontSize: '48px',
+    fontWeight: '700',
+    color: '#1a1a1a',
+    marginBottom: '16px',
+    fontFamily: 'Inter'
+  }}>
+    Find forgotten IAM credentials before attackers do
+  </h1>
+  <p style={{
+    fontSize: '18px',
+    color: '#545454',
+    marginBottom: '32px',
+    lineHeight: '1.6',
+    fontFamily: 'Inter'
+  }}>
+    Python CLI tool to audit IAM users and access keys across AWS Organizations multi-account environments. Built with boto3 and least privilege principles.
+  </p>
+  <div style={{display: 'flex', gap: '16px', flexWrap: 'wrap'}}>
+    <a href="/quickstart" style={{
+      background: '#94cb04',
+      color: '#1a1a1a',
+      padding: '12px 24px',
+      borderRadius: '6px',
+      textDecoration: 'none',
+      fontWeight: '600',
+      display: 'inline-block',
+      fontFamily: 'Inter'
+    }}>
+      Get Started →
+    </a>
+    <a href="https://github.com/gerardokaztro/iam-audit" style={{
+      background: 'transparent',
+      color: '#1a1a1a',
+      padding: '12px 24px',
+      borderRadius: '6px',
+      textDecoration: 'none',
+      fontWeight: '600',
+      border: '1px solid #1a1a1a',
+      display: 'inline-block',
+      fontFamily: 'Inter'
+    }}>
+      View on GitHub
+    </a>
+  </div>
+</div>
 
-Get your documentation site up and running in minutes.
+## Why IAM Audit?
 
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
+In multi-account AWS Organizations, nobody has a consolidated view of IAM credentials. Old access keys don't appear in any default dashboard. They don't generate alerts. They don't bother anyone. **They simply wait.**
 
-## Make it yours
+This tool finds them.
 
-Design a docs site that looks great and empowers your users.
+<Note>
+  Tested in a real AWS Organization with 20+ active accounts. Found an access key created in 2018 — still active in production.
+</Note>
 
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+## What it does
+
+IAM Audit automatically traverses all active accounts in your AWS Organization, assumes an audit role in each one, and produces consolidated CSV reports with:
+
+<CardGroup cols={2}>
+  <Card title="Access Key Inventory" icon="key">
+    Every access key by user with status, creation date, last usage, and service
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="MFA Status" icon="shield">
+    Detect users without MFA — Virtual, Hardware, or None
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="Console Access" icon="browser">
+    Track which users have login profiles configured
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="CloudTrail Events" icon="clock-rotate-left">
+    Collect IAM events for remediation tracking over time
   </Card>
-</Columns>
+</CardGroup>
 
-## Create beautiful pages
+## Key Features
 
-Everything you need to create world-class documentation.
+<CardGroup cols={3}>
+  <Card title="Multi-Account Scanning" icon="building">
+    Scan all active accounts in your AWS Organization with automatic role assumption
+  </Card>
+  <Card title="Least Privilege" icon="lock">
+    Uses temporary credentials via `sts:AssumeRole` — no long-term credentials needed
+  </Card>
+  <Card title="CSV Reports" icon="file-csv">
+    Export detailed findings to CSV for analysis and tracking
+  </Card>
+  <Card title="MFA Detection" icon="mobile">
+    Identify users without MFA across all accounts
+  </Card>
+  <Card title="CloudTrail Integration" icon="timeline">
+    Track IAM events for remediation progress
+  </Card>
+  <Card title="Control Tower Ready" icon="tower-control">
+    Works with AWS Control Tower out of the box
+  </Card>
+</CardGroup>
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
-  </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
-  </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
-  </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
-  </Card>
-</Columns>
+## Quick Example
 
-## Need inspiration?
+```bash
+# Audit all accounts in your AWS Organization
+python iam_audit.py --profile mgmt-profile --role AWSControlTowerExecution
 
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+# Output: iam_audit_report_20260305_143022.csv
+# Output: cloudtrail_events_20260305_143022.csv
+```
+
+## Security Maturity Alignment
+
+This tool helps advance two key controls in the [AWS Security Maturity Model v2](https://maturitymodel.security.aws.dev/en/model/):
+
+| Phase | Control | How IAM Audit Helps |
+|-------|---------|---------------------|
+| **Phase 1** — Quick Wins | Multi-Factor Authentication | Identifies users without MFA with console access |
+| **Phase 2** — Foundational | Use Temporary Credentials | Exposes users with long-term access keys |
+
+## Get Started
+
+<CardGroup cols={2}>
+  <Card title="Installation" icon="download" href="/installation">
+    Install dependencies and set up the tool
+  </Card>
+  <Card title="Quick Start" icon="rocket" href="/quickstart">
+    Run your first audit in 5 minutes
+  </Card>
+  <Card title="Configure Permissions" icon="user-lock" href="/configuration/permissions">
+    Set up least-privilege IAM roles
+  </Card>
+  <Card title="Interpret Results" icon="chart-line" href="/guides/interpreting-results">
+    Understand your audit findings
+  </Card>
+</CardGroup>
+
+## Built by AWS Security Hero
+
+**Gerardo Castro** — AWS Security Hero · Cloud Security Engineer
+
+Building security tools for real AWS environments in LATAM. This script was born from a concrete need in the field — like most tools worth using.
+
+[Read the full story](https://roadtocloudsec.hashnode.dev/encontre-access-key-2018-activa-produccion-python-boto3) about finding a 6-year-old access key in production.

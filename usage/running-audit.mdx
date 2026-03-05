@@ -1,0 +1,244 @@
+---
+title: Running an Audit
+description: Step-by-step guide to executing an IAM security audit across your AWS Organization
+---
+
+## Prerequisites
+
+Before running an audit, ensure you have:
+
+<Steps>
+  <Step title="Python Environment">
+    Python 3.9 or higher installed on your system
+    
+    ```bash
+    python --version
+    ```
+  </Step>
+
+  <Step title="AWS CLI Configured">
+    An AWS CLI profile configured with access to your **management account**
+    
+    ```bash
+    aws configure --profile your-mgmt-profile
+    ```
+    
+    Or verify existing profiles:
+    
+    ```bash
+    aws configure list-profiles
+    ```
+  </Step>
+
+  <Step title="boto3 Installed">
+    The AWS SDK for Python installed
+    
+    ```bash
+    pip install boto3
+    ```
+  </Step>
+
+  <Step title="Audit Role Deployed">
+    The audit role must be deployed in **all member accounts** with the required permissions
+    
+    <Note>
+      If you use AWS Control Tower, the `AWSControlTowerExecution` role already exists in all accounts and can be used for auditing.
+    </Note>
+  </Step>
+</Steps>
+
+## Basic Execution
+
+The audit requires two mandatory flags:
+
+```bash
+python iam_audit.py --profile <mgmt-profile> --role <role-name>
+```
+
+### Common Examples
+
+<CodeGroup>
+```bash Control Tower Environment
+python iam_audit.py --profile mgmt-profile --role AWSControlTowerExecution
+```
+
+```bash Dedicated Audit Role
+python iam_audit.py --profile mgmt-profile --role IAMAuditRole
+```
+
+```bash Custom Setup
+python iam_audit.py --profile security-audit --role OrganizationAccountAccessRole
+```
+</CodeGroup>
+
+## What Happens During Execution
+
+When you run the audit, the tool performs these operations in sequence:
+
+<Steps>
+  <Step title="List Organization Accounts">
+    Connects to AWS Organizations API using your management account credentials to retrieve all **ACTIVE** accounts
+    
+    ```python
+    # Source: iam_audit.py:8-19
+    accounts = org_client.list_accounts()
+    ```
+  </Step>
+
+  <Step title="CloudTrail Events Collection">
+    Before auditing IAM, the tool queries CloudTrail events across all accounts for the following IAM-related events:
+    
+    - `CreateUser`
+    - `DeleteUser`
+    - `CreateAccessKey`
+    - `DeleteAccessKey`
+    - `DeleteLoginProfile`
+    
+    **Time Range:** From February 18, 2026 to current date (hardcoded in source at `iam_audit.py:137`)
+    
+    <Warning>
+      CloudTrail queries are performed in the **us-east-1** region. IAM is a global service, but CloudTrail events are regional.
+    </Warning>
+  </Step>
+
+  <Step title="Assume Role in Each Account">
+    For each account, the tool:
+    
+    1. Calls `sts:AssumeRole` to obtain temporary credentials
+    2. Creates an IAM client with the temporary credentials
+    3. Uses session name `SecurityAudit`
+    
+    ```python
+    # Source: iam_audit.py:21-28
+    sts_client.assume_role(
+        RoleArn=f"arn:aws:iam::{account_id}:role/{role_name}",
+        RoleSessionName="SecurityAudit"
+    )
+    ```
+  </Step>
+
+  <Step title="Enumerate IAM Users">
+    In each account, the tool paginates through all IAM users
+  </Step>
+
+  <Step title="Collect Access Key Data">
+    For each user, the tool retrieves:
+    
+    - All access keys (active and inactive)
+    - Access key last used date and service
+    - MFA device status (None, Virtual, or Hardware)
+    - Login profile status (console password configured or not)
+    - Password last used date
+  </Step>
+
+  <Step title="Generate CSV Reports">
+    Writes two timestamped CSV files to the current directory:
+    
+    - `iam_audit_report_YYYYMMDD_HHMMSS.csv`
+    - `cloudtrail_events_YYYYMMDD_HHMMSS.csv`
+  </Step>
+</Steps>
+
+## Monitoring Progress
+
+The tool outputs progress messages to the console:
+
+```
+Auditando cuenta: Production (123456789012)
+Auditando cuenta: Staging (234567890123)
+  Consultando CloudTrail en cuenta: Production (123456789012)
+  Consultando CloudTrail en cuenta: Staging (234567890123)
+
+Total de Access Keys encontradas: 47
+Reporte exportado: iam_audit_report_20260305_143022.csv
+
+Total de eventos CloudTrail encontrados: 12
+Reporte de eventos CloudTrail exportado: cloudtrail_events_20260305_143022.csv
+```
+
+## Execution Time Estimates
+
+Execution time varies based on organization size:
+
+| Organization Size | Estimated Time |
+|-------------------|----------------|
+| 5-10 accounts | 2-5 minutes |
+| 10-20 accounts | 5-10 minutes |
+| 20-50 accounts | 10-20 minutes |
+| 50+ accounts | 20+ minutes |
+
+<Info>
+  Time estimates assume ~10-50 IAM users per account. Organizations with hundreds of IAM users per account will take longer.
+</Info>
+
+## Common Errors and Quick Fixes
+
+<AccordionGroup>
+  <Accordion title="Error: An error occurred (AccessDenied) when calling the AssumeRole operation">
+    **Cause:** The audit role doesn't exist in a member account, or the trust policy doesn't allow the management account to assume it.
+    
+    **Fix:**
+    1. Verify the role exists in the member account
+    2. Check the trust policy allows `sts:AssumeRole` from your management account
+    3. Ensure the role name matches exactly (case-sensitive)
+    
+    <Note>
+      The tool will skip accounts where it can't assume the role and continue with others. Check console output for which accounts failed.
+    </Note>
+  </Accordion>
+
+  <Accordion title="Error: An error occurred (NoSuchEntity) when calling the GetLoginProfile operation">
+    **Cause:** This is expected behavior when a user doesn't have console access configured.
+    
+    **Fix:** No action needed. The code handles this exception and sets `password_status` to "No configurada" (see `iam_audit.py:58`).
+  </Accordion>
+
+  <Accordion title="Error: botocore.exceptions.NoCredentialsError">
+    **Cause:** AWS credentials not configured or the specified profile doesn't exist.
+    
+    **Fix:**
+    ```bash
+    # List available profiles
+    aws configure list-profiles
+    
+    # Configure the profile
+    aws configure --profile your-profile-name
+    ```
+  </Accordion>
+
+  <Accordion title="Error: An error occurred (AccessDeniedException) when calling the ListAccounts operation">
+    **Cause:** Your profile doesn't have `organizations:ListAccounts` permission.
+    
+    **Fix:** Ensure your management account credentials include:
+    ```json
+    {
+      "Effect": "Allow",
+      "Action": "organizations:ListAccounts",
+      "Resource": "*"
+    }
+    ```
+  </Accordion>
+
+  <Accordion title="No output files generated">
+    **Cause:** No IAM users with access keys were found, or all accounts failed to audit.
+    
+    **Fix:**
+    1. Check console output for error messages
+    2. Verify the role exists in at least one member account
+    3. Confirm there are IAM users in your accounts
+  </Accordion>
+</AccordionGroup>
+
+## Next Steps
+
+After running the audit successfully:
+
+<CardGroup cols={2}>
+  <Card title="Understand Reports" icon="table" href="/usage/output-reports">
+    Learn what each CSV field means and how to analyze the output
+  </Card>
+  
+  <Card title="Command Reference" icon="terminal" href="/usage/command-reference">
+    Explore all available command-line options
+  </Card>
+</CardGroup>

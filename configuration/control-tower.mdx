@@ -1,0 +1,245 @@
+---
+title: 'AWS Control Tower Integration'
+description: 'Use AWSControlTowerExecution role for simplified audit deployment'
+icon: 'tower-control'
+---
+
+## Overview
+
+If your AWS Organization uses **AWS Control Tower**, you can skip manual role deployment entirely. Control Tower automatically provisions the `AWSControlTowerExecution` role in every enrolled account, granting broad administrative permissions to the management account.
+
+<Note>
+  The IAM Audit tool only uses IAM and CloudTrail read permissions from this role — it never performs write operations.
+</Note>
+
+---
+
+## Benefits of Using Control Tower
+
+<Steps>
+  <Step title="Zero deployment overhead">
+    No CloudFormation StackSets or manual role creation required. The `AWSControlTowerExecution` role exists in all Control Tower-managed accounts.
+  </Step>
+  
+  <Step title="Automatic new account inclusion">
+    When new accounts are enrolled in Control Tower, they automatically receive the execution role — your audit coverage scales instantly.
+  </Step>
+  
+  <Step title="Consistent permissions">
+    Control Tower maintains the role's permissions across all accounts. No drift or configuration skew.
+  </Step>
+  
+  <Step title="Audit trail included">
+    All role assumptions are logged in Control Tower's aggregated CloudTrail lake.
+  </Step>
+</Steps>
+
+---
+
+## How It Works
+
+### AWSControlTowerExecution Role
+
+Control Tower creates this role in every enrolled account with:
+
+- **Trust relationship** to the management account
+- **AdministratorAccess** managed policy (includes IAM and CloudTrail read)
+- **Automatic updates** managed by Control Tower
+
+### Permissions Used by IAM Audit
+
+While the role has full admin access, the audit tool only calls:
+
+| Service | Actions Used |
+|---------|-------------|
+| IAM | `ListUsers`, `ListAccessKeys`, `GetAccessKeyLastUsed`, `ListMFADevices`, `GetLoginProfile` |
+| CloudTrail | `LookupEvents` |
+| STS | `AssumeRole` (from management account) |
+
+<Warning>
+  The `AWSControlTowerExecution` role has **AdministratorAccess**. While the audit tool itself is read-only, using this role grants broader permissions than a least-privilege custom role. Consider this in your security model.
+</Warning>
+
+---
+
+## Running Audits with Control Tower
+
+No additional setup required. Simply specify the Control Tower execution role when running the audit:
+
+```bash
+python iam_audit.py --profile mgmt-profile --role AWSControlTowerExecution
+```
+
+### Example Command
+
+```bash
+cd ~/workspace/source
+python iam_audit.py --profile control-tower-mgmt --role AWSControlTowerExecution
+```
+
+### Output
+
+```
+Auditando cuenta: Production (123456789012)
+Auditando cuenta: Development (234567890123)
+Auditando cuenta: Security (345678901234)
+
+Total de Access Keys encontradas: 47
+Reporte exportado: iam_audit_report_20260305_153022.csv
+Reporte de eventos CloudTrail exportado: cloudtrail_events_20260305_153022.csv
+```
+
+---
+
+## Differences from Custom Role Setup
+
+| Aspect | Custom IAM Role | AWSControlTowerExecution |
+|--------|-----------------|---------------------------|
+| **Deployment** | Manual (StackSets) | Automatic (Control Tower) |
+| **Permissions** | Least privilege (6 IAM + 1 CloudTrail action) | AdministratorAccess |
+| **Maintenance** | Manual updates | Control Tower managed |
+| **New accounts** | Requires re-deployment | Automatic inclusion |
+| **Security posture** | Minimal attack surface | Broader permissions |
+| **Audit compliance** | Easier to justify least privilege | Requires documentation of read-only usage |
+
+<Note>
+  For production environments with strict compliance requirements, consider deploying a custom least-privilege role even in Control Tower accounts. See [IAM Permissions Setup](/configuration/permissions).
+</Note>
+
+---
+
+## Security Considerations
+
+### Privilege Escalation Risk
+
+The `AWSControlTowerExecution` role can create IAM users, attach policies, and modify infrastructure. If the management account credentials are compromised, an attacker could abuse this role.
+
+**Mitigations:**
+- Use **IAM Identity Center (SSO)** for management account access
+- Enable **MFA** for all management account users
+- Monitor `AssumeRole` events in CloudTrail for anomalies
+- Consider deploying a dedicated least-privilege audit role
+
+### Compliance Implications
+
+Some regulatory frameworks (PCI-DSS, SOC 2, HIPAA) require **separation of duties** and **least privilege**. Using a role with `AdministratorAccess` for audits may require additional documentation:
+
+- Demonstrate the tool's code is read-only
+- Log all audit executions with approval workflows
+- Justify why least privilege wasn't technically feasible
+
+<Warning>
+  If your organization enforces strict least-privilege policies, deploy a custom audit role instead of using `AWSControlTowerExecution`.
+</Warning>
+
+---
+
+## Verifying Control Tower Setup
+
+Before running the audit, confirm Control Tower is active:
+
+### Check Control Tower Status
+
+```bash
+aws controltower list-landing-zones --profile mgmt-profile
+```
+
+### List Enrolled Accounts
+
+```bash
+aws organizations list-accounts \
+  --query 'Accounts[?Status==`ACTIVE`].[Id,Name]' \
+  --output table \
+  --profile mgmt-profile
+```
+
+### Test Role Assumption
+
+```bash
+aws sts assume-role \
+  --role-arn arn:aws:iam::123456789012:role/AWSControlTowerExecution \
+  --role-session-name AuditTest \
+  --profile mgmt-profile
+```
+
+If all commands succeed, your Control Tower environment is ready for auditing.
+
+---
+
+## Troubleshooting
+
+<Accordion title="Account not enrolled in Control Tower">
+  **Symptom:** `AccessDenied` when assuming `AWSControlTowerExecution` in a specific account
+  
+  **Solution:**
+  1. Check if the account is enrolled in Control Tower:
+     ```bash
+     aws organizations describe-account --account-id 123456789012 --profile mgmt-profile
+     ```
+  2. Enroll the account via the Control Tower console
+  3. Or deploy a custom audit role to that account using [AWS Setup](/configuration/aws-setup)
+</Accordion>
+
+<Accordion title="Role exists but missing permissions">
+  **Symptom:** Role assumption succeeds but IAM or CloudTrail calls fail
+  
+  **Solution:**
+  1. Verify the role has `AdministratorAccess` or equivalent:
+     ```bash
+     aws iam list-attached-role-policies \
+       --role-name AWSControlTowerExecution \
+       --profile assumed-role-profile
+     ```
+  2. Check for SCPs blocking IAM or CloudTrail actions
+  3. Confirm CloudTrail is enabled in `us-east-1`
+</Accordion>
+
+<Accordion title="Control Tower not deployed">
+  **Symptom:** `NoSuchEntity` when checking for Control Tower landing zones
+  
+  **Solution:**
+  If your Organization doesn't use Control Tower, follow the [AWS Organization Setup](/configuration/aws-setup) guide to deploy custom audit roles.
+</Accordion>
+
+---
+
+## Best Practices
+
+1. **Log all audit executions**  
+   Use CloudTrail to monitor when `AWSControlTowerExecution` is assumed from the management account.
+
+2. **Restrict management account access**  
+   Limit who can run audits by tightly controlling `sts:AssumeRole` permissions in the management account.
+
+3. **Automate regular audits**  
+   Schedule the tool via Lambda or EventBridge to run weekly/monthly audits automatically.
+
+4. **Review Control Tower drift**  
+   Periodically verify the `AWSControlTowerExecution` role hasn't been modified or deleted in member accounts.
+
+5. **Consider least privilege for production**  
+   For regulated industries, deploy a dedicated audit role even in Control Tower environments.
+
+---
+
+## Additional Resources
+
+<Card title="AWS Control Tower Documentation" icon="book" href="https://docs.aws.amazon.com/controltower/latest/userguide/what-is-control-tower.html">
+  Official AWS documentation for Control Tower setup and management
+</Card>
+
+<Card title="IAM Permissions Setup" icon="shield-check" href="/configuration/permissions">
+  Deploy a least-privilege custom role instead of using Control Tower
+</Card>
+
+<Card title="AWS Organization Setup" icon="building" href="/configuration/aws-setup">
+  Manual role deployment for non-Control Tower environments
+</Card>
+
+---
+
+## Next Steps
+
+<Card title="Run Your First Audit" icon="play" href="/quickstart">
+  Execute the audit across your Control Tower-managed Organization
+</Card>
